@@ -6,7 +6,7 @@ App(
   requires=["gui", "storage", "dialogs"],
   stack_size=8192,
   fap_category="GPIO",
-  fap_version=(0, 0, 1),
+  fap_version=(0, 0, 2),
   fap_icon="assets/gattacker.png",
   fap_icon_assets="assets",
   sources=["app/*.c", "app/capture/*.c", "app/core/*.c", "app/link/*.c",
