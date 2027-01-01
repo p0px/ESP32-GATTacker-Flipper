@@ -170,9 +170,10 @@ void ui_diagnostics(Canvas *c, App *app) {
 }
 
 void ui_capture(Canvas *c, App *app) {
+  if (!app->capture_text) { ui_empty(c,UiFile,"No preview","Open a saved capture"); return; }
   if (app->capture_pcap) {
     app->page_count = ui_text(c, app->capture_text, app->page);
-    ui_footer(c, "Back", "", app->page, app->page_count);
+    ui_footer(c, "Back", "Remote", app->page, app->page_count);
     return;
   }
   const char *p = app->capture_text, *selected = p;

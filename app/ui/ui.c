@@ -12,6 +12,11 @@ static const char *title(const App *app) {
       "Network setup", "Hotspot / mode", "Unsaved changes",
       "Browser access",
   };
+  if (app->screen == ScreenRemote) return app->replay_name[0] ? app->replay_name : "Remote";
+  if (app->screen == ScreenReplayDevices) return "Choose device";
+  if (app->screen == ScreenReplayDetails) return "Action details";
+  if (app->screen == ScreenReplayLibrary) return "Saved replays";
+  if (app->screen == ScreenReplayConnections) return "Recorded connection";
   if (app->screen == ScreenSession) {
     if (app->page)
       return app->active_mac[0] ? app->active_mac
@@ -20,7 +25,9 @@ static const char *title(const App *app) {
   }
   if (app->screen == ScreenTarget && app->selected_device.name[0])
     return app->selected_device.name;
-  if (app->screen == ScreenCapture && app->capture_path[0]) {
+  if (app->screen == ScreenCapture || app->screen == ScreenCaptureActions) {
+    if (!app->capture_path[0])
+      return app->screen == ScreenCaptureActions ? "Capture actions" : "Capture preview";
     const char *name = strrchr(app->capture_path, '/');
     return name ? name + 1 : app->capture_path;
   }
@@ -42,10 +49,13 @@ void app_draw(Canvas *c, void *context) {
   }
   ui_header(c, app, heading);
   if (app->notice) {
-    ui_text(c, app->message, 0);
-    ui_footer(c, "Close", "Close", 0, 0);
+    app->notice_pages=ui_text(c,app->message,app->notice_page);
+    ui_footer(c,"Close",app->notice_page+1<app->notice_pages?"Next":"Close",
+              app->notice_page,app->notice_pages>1?app->notice_pages:0);
   } else {
     switch (app->screen) {
+    case ScreenRemote: case ScreenReplayDevices: case ScreenReplayDetails: case ScreenReplayLibrary: case ScreenReplayConnections:
+      app_replay_draw(c, app); break;
     case ScreenWifi: case ScreenWifiStatus: case ScreenWifiKey: case ScreenWifiNetworks:
     case ScreenMcp: case ScreenMcpInfo: case ScreenWifiReview: case ScreenWifiAp:
     case ScreenWifiDiscard:

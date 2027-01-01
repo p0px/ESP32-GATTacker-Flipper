@@ -1,5 +1,6 @@
 #include "../app.h"
 #include <stdio.h>
+#include <stdlib.h>
 
 const TrafficEvent *app_traffic_at(const App *app, unsigned index) {
   return &app->events[(app->event_head + index) % EVENT_COUNT];
@@ -11,12 +12,15 @@ void app_traffic_resume(App *app) {
 }
 
 void app_traffic_reset(App *app) {
+  free(app->events); app->events=NULL;
   app->event_head = app->event_count = app->event_total = app->event_at = 0;
   app->paused = false;
 }
 
 void app_traffic_receive(App *app, char **fields, size_t count) {
   if (count != 7) return;
+  if (!app->events) app->events=calloc(EVENT_COUNT,sizeof(*app->events));
+  if (!app->events) return;
   unsigned index = (app->event_head + app->event_count) % EVENT_COUNT;
   if (app->event_count == EVENT_COUNT) {
     app->event_head = (app->event_head + 1) % EVENT_COUNT;

@@ -46,12 +46,16 @@ void ui_devices(Canvas *c, const App *app) {
       canvas_set_color(c, ColorBlack);
     }
     ui_scroll(c, first, app->device_count, 2);
-    ui_footer(c, "Back", "Open", app->selected, app->device_count);
+    if (app->screen==ScreenReplayDevices) {
+      ui_footer(c,"Files","Use",0,0);
+      canvas_draw_str_aligned(c,127,63,AlignRight,AlignBottom,"Scan >");
+    } else ui_footer(c, "Back", "Open", app->selected, app->device_count);
     return;
   } else {
     ui_empty(c, UiRadar, "No devices", "OK to scan again");
   }
-  ui_footer(c, "Back", app->online && app->state != 1 && !app->results_id ? "Scan" : "", 0, 0);
+  bool ready = app->online && !app->scan_id && app->state != 1 && !app->results_id;
+  ui_footer(c, app->screen == ScreenReplayDevices ? "Files" : "Back", ready ? "Scan" : "", 0, 0);
 }
 
 void ui_target_info(Canvas *c, const App *app) {

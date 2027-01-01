@@ -14,7 +14,8 @@ void ui_recording(Canvas *c, const App *app) {
   snprintf(line, sizeof(line), "%lu packets / %lu KB", (unsigned long)app->capture_packets,
            (unsigned long)(app->capture_bytes / 1024));
   canvas_draw_str(c, 3, 36, line);
-  uint32_t missing = app->capture_sequence - app->capture_packets;
+  uint32_t missing = app->capture_sequence > app->capture_packets ?
+      app->capture_sequence - app->capture_packets : 0;
   if (app->capture_exporting)
     snprintf(line, sizeof(line), "SD copy: %lu / %lu KB",
              (unsigned long)(app->capture_bytes / 1024),
@@ -27,7 +28,8 @@ void ui_recording(Canvas *c, const App *app) {
     snprintf(line, sizeof(line), "Lost: ESP %lu / Link %lu",
              (unsigned long)app->capture_dropped, (unsigned long)missing);
   canvas_draw_str(c, 3, 46, line);
-  ui_footer(c, app->recording_return == ScreenTarget ? "Setup" : "Session",
+  ui_footer(c, app->recording_return == ScreenTarget ? "Setup" :
+             app->recording_return == ScreenHome ? "Home" : "Session",
              app->capture_exporting ? "Wait" :
              app->recording ? (app->capture_stopping ? "Wait" : "Save") : "Done",
              0, 0);

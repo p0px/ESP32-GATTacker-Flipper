@@ -1,55 +1,66 @@
 #include "../app.h"
 #include "gattacker_icons.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 void app_capture_browse(App *app) {
   /* Called by the app loop outside its model lock, never from a GUI callback. */
   furi_mutex_acquire(app->mutex, FuriWaitForever);
   app->browse_requested = false;
-  if (app->recording || (app->online && app->state >= 3 && app->state <= 7)) {
+  if (app->recording || app->capture_exporting || app->replay_busy ||
+      (app->online && (app->state==1 || (app->state >= 3 && app->state <= 7)))) {
     app_notice(app, "Stop the session and recording before browsing saved captures.");
     furi_mutex_release(app->mutex);
     return;
   }
+  free(app->capture_text); app->capture_text=NULL;
   furi_mutex_release(app->mutex);
   // Hand off the viewport before opening the modal. Keep GUI calls outside the app lock.
   view_port_enabled_set(app->viewport, false);
+  app_serial_pause_browser(app);
   DialogsApp *dialogs = furi_record_open(RECORD_DIALOGS);
   FuriString *path = furi_string_alloc_set(app->capture_path[0] ? app->capture_path : CAPTURE_DIR);
   DialogsFileBrowserOptions options;
-  dialog_file_browser_set_basic_options(&options, ".pcapng|.tsv", &I_capture_10x10);
+  dialog_file_browser_set_basic_options(&options, ".pcapng|.pcap|.tsv", &I_capture_10x10);
   options.base_path = CAPTURE_DIR;
   options.hide_ext = false;
   bool chosen = dialog_file_browser_show(dialogs, path, path, &options);
+  furi_record_close(RECORD_DIALOGS);
+  app_serial_resume_browser(app);
   // The app viewport stays disabled through file I/O and dialog teardown.
   furi_mutex_acquire(app->mutex, FuriWaitForever);
-  if (chosen) {
+  size_t path_length = strlen(furi_string_get_cstr(path));
+  if (chosen && path_length >= sizeof(app->capture_path)) {
+    app_notice(app, "Capture path too long. Choose a path of 127 bytes or less.");
+  } else if (chosen) {
     File *file = storage_file_alloc(app->storage);
     if (storage_file_open(file, furi_string_get_cstr(path), FSAM_READ, FSOM_OPEN_EXISTING)) {
       const char *extension = strrchr(furi_string_get_cstr(path), '.');
-      app->capture_pcap = extension && !strcmp(extension, ".pcapng");
-      if (app->capture_pcap) {
-        snprintf(app->capture_text, sizeof(app->capture_text),
-                 "PCAPNG / Bluetooth HCI\n%lu bytes\nOpen in Wireshark\nFilter: btatt\n"
-                 "Copy this file from apps_data/gattacker on the SD card.\n"
+      app->capture_pcap = extension && (!strcmp(extension, ".pcapng") || !strcmp(extension, ".pcap"));
+      size_t capacity=app->capture_pcap?512:8192;
+      app->capture_text=malloc(capacity);
+      if (!app->capture_text) app_notice(app,"Not enough memory for this preview.");
+      else if (app->capture_pcap) {
+        snprintf(app->capture_text, capacity,
+                 "Saved Bluetooth capture\n%lu bytes\nOK: use as remote\n"
+                 "Choose the recorded connection, then scan for a replay target.\n"
                  "Packet loss details: Wireshark > Capture File Properties.",
                  (unsigned long)storage_file_size(file));
       } else {
-        size_t count = storage_file_read(file, app->capture_text, sizeof(app->capture_text) - 1);
+        size_t count = storage_file_read(file, app->capture_text, capacity - 1);
         app->capture_text[count] = 0;
       }
       storage_file_close(file);
-      snprintf(app->capture_path, sizeof(app->capture_path), "%s", furi_string_get_cstr(path));
-      app_open(app, ScreenCapture);
+      memcpy(app->capture_path, furi_string_get_cstr(path), path_length + 1);
+      app_open(app, ScreenCaptureActions);
       snprintf(app->message, sizeof(app->message), "%s",
-               app->capture_pcap ? "Open the saved PCAPNG in Wireshark" : "Preview: first 8 KB");
+               app->capture_pcap ? "OK: use this capture as a remote" : "Preview: first 8 KB");
     } else
       app_notice(app, "Cannot read this capture. Check that the SD card is available.");
     storage_file_free(file);
   }
   furi_string_free(path);
-  furi_record_close(RECORD_DIALOGS);
   // Do not replay a queued opening/Back button into the restored app screen.
   furi_message_queue_reset(app->input);
   app->pending_id = 0;

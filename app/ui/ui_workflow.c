@@ -23,11 +23,12 @@ void ui_target(Canvas *c, const App *app) {
       : app->selected == 1 && !app->recording ? "Toggle" : "Open", app->selected, 4);
 }
 
-void ui_session_progress(Canvas *c, const App *app) {
+void ui_session_progress(Canvas *c, App *app) {
   SessionOperation operation = app->session_operation;
   if (operation == SessionStopFailed || operation == SessionStartFailed) {
-    ui_text(c, app->session_error, 0);
-    ui_footer(c, "Session", operation == SessionStopFailed ? "Retry" : "Menu", 0, 0);
+    app->page_count=ui_text(c,app->session_error,app->page);
+    ui_footer(c,"Session",operation==SessionStopFailed?"Retry":"Menu",
+              app->page,app->page_count>1?app->page_count:0);
     return;
   }
   bool done = operation == SessionStopped;
@@ -41,7 +42,9 @@ void ui_session_progress(Canvas *c, const App *app) {
       : saving ? "Draining queued packets"
       : app->session_command ? "Waiting for board" : "Finishing connection";
   ui_fit(c, 3, 37, 121, detail);
-  if (done && app->session_had_capture) {
+  if (done && app->session_had_capture && !app->capture_path[0]) {
+    canvas_draw_str(c, 3, 49, "Capture not saved");
+  } else if (done && app->session_had_capture) {
     snprintf(line, sizeof(line), "%s: %lu packets",
              app->capture_complete ? "Saved" : "Partial", (unsigned long)app->capture_packets);
     ui_fit(c, 3, 49, 121, line);

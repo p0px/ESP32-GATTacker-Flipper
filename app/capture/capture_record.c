@@ -10,6 +10,14 @@ static void stop_board(App *app) {
   app->capture_command = app_command(app, command);
 }
 
+static void recording_failed(App *app, const char *message) {
+  app->recording = app->capture_stopping = app->capture_buffered = false;
+  app->capture_ready = app->capture_complete = false;
+  app->capture_command = 0;
+  app->exit_after_capture = app->exit_after_stop = false;
+  app_notice(app, message);
+}
+
 static bool write_block(App *app, const uint8_t *data, size_t size) {
   uint32_t position = app->capture_bytes;
   if (size && storage_file_write(app->capture, data, size) == size) {
@@ -20,11 +28,9 @@ static bool write_block(App *app, const uint8_t *data, size_t size) {
   bool recovered = storage_file_seek(app->capture, position, true) &&
       storage_file_truncate(app->capture);
   storage_file_close(app->capture);
-  app->recording = false;
-  app->capture_complete = false;
   stop_board(app);
-  app_notice(app, recovered ? "SD write failed. Saved complete packets; recording stopped."
-                           : "SD write failed. Capture may be damaged; recording stopped.");
+  recording_failed(app, recovered ? "SD write failed. Saved complete packets; recording stopped."
+                                  : "SD write failed. Capture may be damaged; recording stopped.");
   return false;
 }
 
@@ -43,8 +49,7 @@ void app_capture_finish(App *app, bool complete) {
   if (!app->recording) return;
   if (app->capture_buffered) {
     if (!app->capture_stopping && app->capture_token) stop_board(app);
-    app->recording = app->capture_buffered = app->capture_stopping = false;
-    app_notice(app, "RAM recording status lost. Check the web UI before restarting.");
+    recording_failed(app, "RAM recording status lost. Check the web UI before restarting.");
     return;
   }
   if (!complete && !app->capture_stopping) stop_board(app);
@@ -72,9 +77,9 @@ void app_capture_finish(App *app, bool complete) {
   app->capture_complete = complete && closed;
   app->capture_command = 0;
   if (!closed)
-    app_notice(app, "Could not close the SD file cleanly. Check the capture in Wireshark.");
+    recording_failed(app, "Could not close the SD file cleanly. Check the capture in Wireshark.");
   else if (!complete)
-    app_notice(app, "Recording interrupted. Saved packets are usable; final loss count unknown.");
+    recording_failed(app, "Recording interrupted. Saved packets are usable; final loss count unknown.");
   else
     snprintf(app->message, sizeof(app->message), "PCAPNG saved: %lu packets, %lu dropped",
              (unsigned long)app->capture_packets, (unsigned long)losses);
@@ -130,6 +135,7 @@ void app_capture_toggle(App *app) {
     app_notice(app, "Connect a board with HCI capture firmware before recording PCAPNG.");
     return;
   }
+  app_serial_capture_buffer(app);
   storage_simply_mkdir(app->storage, CAPTURE_DIR);
   unsigned index = 0;
   do {
@@ -204,8 +210,7 @@ static bool buffered_receive(App *app, WireKind kind, uint16_t id,
   }
   if (kind == WireReply && app->capture_buffered && id == app->capture_command) {
     if (!strcmp(f[0], "error")) {
-      app->recording = app->capture_buffered = app->capture_stopping = false;
-      app_notice(app, count > 1 ? f[1] : "RAM capture command failed.");
+      recording_failed(app, count > 1 ? f[1] : "RAM capture command failed.");
     } else if (!app->capture_token && !strcmp(f[0], "ok") && count == 2) {
       uint32_t token;
       if (wire_number(f[1], UINT32_MAX, &token) && token) {
@@ -225,7 +230,8 @@ static bool buffered_receive(App *app, WireKind kind, uint16_t id,
       !wire_number(f[7], 1, &auto_export) || !wire_number(f[10], 1, &failed))
     return true;
   bool active = !strcmp(f[2], "recording") || !strcmp(f[2], "saving");
-  if (active && auto_export && token && (!app->recording || app->capture_buffered)) {
+  if (active && auto_export && token && !app->capture_exporting &&
+      (!app->recording || app->capture_buffered)) {
     if (!app->capture_buffered || app->capture_token != token) {
       app->capture_path[0] = 0;
       app->capture_complete = false;
@@ -245,11 +251,10 @@ static bool buffered_receive(App *app, WireKind kind, uint16_t id,
   if (!strcmp(f[2], "ready") && !app->capture_exporting) {
     app->capture_stopping = true;
     if (failed || !strcmp(f[8], "failed")) {
-      app->recording = app->capture_buffered = false;
-      app_notice(app, "SD copy failed. RAM capture remains in the web UI.");
+      recording_failed(app, "SD copy failed. RAM capture remains in the web UI.");
     }
   } else if (!strcmp(f[2], "empty") && !app->capture_exporting) {
-    app->recording = app->capture_buffered = false;
+    recording_failed(app, "RAM capture ended before an SD copy was saved.");
   }
   return true;
 }
@@ -304,9 +309,20 @@ void app_capture_receive(App *app, WireKind kind, uint16_t id, char **f, size_t 
       bool requested = app->capture_stopping;
       app->capture_sequence = accepted;
       app_capture_finish(app, true);
-      if (!requested)
+      if (!requested && app->capture_complete)
         app_notice(app, "Board ended recording. Queued packets were saved; start a new capture.");
     }
+  }
+}
+
+static void finish_deferred_exit(App *app) {
+  if (!app->exit_after_capture || app->recording || app->capture_exporting) return;
+  app->exit_after_capture = false;
+  if (app->capture_complete) {
+    app->running = false;
+  } else {
+    app->exit_after_stop = false;
+    if (!app->notice) app_notice(app, "Capture save was not confirmed. Check the SD card.");
   }
 }
 
@@ -322,8 +338,7 @@ void app_capture_refresh(App *app) {
     else if (app->recording && app->capture_stopping &&
              elapsed > furi_ms_to_ticks(30000))
       app_capture_finish(app, false);
-    if (app->exit_after_capture && !app->recording && !app->capture_exporting)
-      app->running = false;
+    finish_deferred_exit(app);
     return;
   }
   if (app->recording && app->capture_batch_size &&
@@ -343,6 +358,5 @@ void app_capture_refresh(App *app) {
     app_command(app, command);
     app->capture_heartbeat = now;
   }
-  if (app->exit_after_capture && !app->recording && !app->capture_exporting)
-    app->running = false;
+  finish_deferred_exit(app);
 }

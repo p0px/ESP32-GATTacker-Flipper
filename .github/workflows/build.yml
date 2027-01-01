@@ -6,6 +6,7 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,23 +16,33 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  targets:
+    name: Select supported firmware
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Resolve six stable releases per family
+        id: targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/build_targets.py --output supported-firmware.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: supported-firmware
+          path: supported-firmware.json
+          if-no-files-found: error
+
   build:
     name: Build ${{ matrix.id }}
+    needs: targets
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - id: official-api87
-            sdk-url: https://update.flipperzero.one/builds/firmware/1.4.3/flipper-z-f7-sdk-1.4.3.zip
-          - id: unleashed-api87
-            sdk-url: https://unleashedflip.com/fw/unlshd-089/flipper-z-f7-sdk-unlshd-089.zip
-          - id: official-api88
-            sdk-url: https://update.flipperzero.one/builds/firmware/1.5.1/flipper-z-f7-sdk-1.5.1.zip
-          - id: unleashed-api88
-            sdk-url: https://unleashedflip.com/fw/unlshd-090/flipper-z-f7-sdk-unlshd-090.zip
-          - id: unleashed-094-api88
-            sdk-url: https://unleashedflip.com/fw/unlshd-094/flipper-z-f7-sdk-unlshd-094.zip
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -41,7 +52,7 @@ jobs:
           python-version: "3.11"
       - name: Build app
         env:
-          SDK_URL: ${{ matrix.sdk-url }}
+          SDK_URL: ${{ matrix.sdk_url }}
         run: |
           python -m pip install --require-hashes -r .github/requirements-build.txt
           ufbt update --hw-target=f7 --url="$SDK_URL"
@@ -88,7 +99,7 @@ jobs:
   release:
     name: Publish binaries
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build, test]
+    needs: [targets, build, test]
     runs-on: ubuntu-24.04
     permissions:
       contents: write # Required to create the GitHub Release and upload binaries.
@@ -101,19 +112,20 @@ jobs:
           pattern: ESP32-GATTacker-*
           path: release
           merge-multiple: true
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: supported-firmware
+          path: release
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          test -s release/ESP32-GATTacker-official-api87.fap
-          test -s release/ESP32-GATTacker-official-api88.fap
-          test -s release/ESP32-GATTacker-unleashed-api87.fap
-          test -s release/ESP32-GATTacker-unleashed-api88.fap
-          test -s release/ESP32-GATTacker-unleashed-094-api88.fap
+          python3 scripts/build_targets.py --output release/supported-firmware.json --release-dir release
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
           gh release create "$GITHUB_REF_NAME" \
-            release/ESP32-GATTacker-official-api87.fap \
-            release/ESP32-GATTacker-official-api88.fap \
-            release/ESP32-GATTacker-unleashed-api87.fap \
-            release/ESP32-GATTacker-unleashed-api88.fap \
-            release/ESP32-GATTacker-unleashed-094-api88.fap \
+            release/*.fap release/supported-firmware.json \
             --verify-tag --generate-notes --latest

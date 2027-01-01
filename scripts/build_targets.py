@@ -1,0 +1,87 @@
+"""Resolve the six latest stable firmware releases in each supported family."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+from urllib.request import Request, urlopen
+
+PER_FAMILY = 6
+REPOSITORIES = {
+    'official': 'flipperdevices/flipperzero-firmware',
+    'unleashed': 'DarkFlippers/unleashed-firmware',
+}
+
+
+def read_url(url):
+    headers = {'User-Agent': 'ESP32-GATTacker-build', 'Accept': 'application/vnd.github+json'}
+    if url.startswith('https://api.github.com/') and os.environ.get('GH_TOKEN'):
+        headers['Authorization'] = 'Bearer '+os.environ['GH_TOKEN']
+    with urlopen(Request(url, headers=headers), timeout=45) as response:
+        return response.read()
+
+
+def stable_releases(family, releases):
+    pattern = r'\d+\.\d+\.\d+' if family == 'official' else r'unlshd-\d{3}'
+    tags = {release['tag_name'] for release in releases
+            if not release.get('draft') and not release.get('prerelease')
+            and re.fullmatch(pattern, release['tag_name'])}
+    key = lambda tag: tuple(int(part) for part in re.findall(r'\d+', tag))
+    selected = sorted(tags, key=key, reverse=True)[:PER_FAMILY]
+    if len(selected) != PER_FAMILY:
+        raise ValueError(f'{family}: need {PER_FAMILY} stable releases, found {len(selected)}')
+    return selected
+
+
+def resolve(app_version):
+    targets = []
+    for family, repository in REPOSITORIES.items():
+        releases = json.loads(read_url(f'https://api.github.com/repos/{repository}/releases?per_page=100'))
+        for version in stable_releases(family, releases):
+            api = read_url(f'https://raw.githubusercontent.com/{repository}/{version}/targets/f7/api_symbols.csv').decode()
+            match = re.search(r'^Version,\+,([0-9]+)\.([0-9]+),', api, re.MULTILINE)
+            if not match:
+                raise ValueError(f'{family} {version}: SDK API version missing')
+            identifier = f'official-{version}' if family == 'official' else version.replace('unlshd-', 'unleashed-')
+            host = (f'https://update.flipperzero.one/builds/firmware/{version}' if family == 'official'
+                    else f'https://unleashedflip.com/fw/{version}')
+            targets.append({
+                'id': identifier, 'family': family, 'version': version,
+                'api_major': int(match[1]), 'api_minor': int(match[2]),
+                'sdk_url': f'{host}/flipper-z-f7-sdk-{version}.zip',
+                'file': f'ESP32-GATTacker-{identifier}.fap',
+            })
+    return {'schema': 1, 'per_family': PER_FAMILY, 'app_version': app_version, 'targets': targets}
+
+
+def finalize(path, directory):
+    manifest = json.loads(path.read_text())
+    expected = {target['file'] for target in manifest['targets']}
+    actual = {file.name for file in directory.glob('*.fap')}
+    if actual != expected:
+        raise ValueError(f'Release binaries differ: missing={expected-actual}, unexpected={actual-expected}')
+    for target in manifest['targets']:
+        target['sha256'] = hashlib.sha256((directory/target['file']).read_bytes()).hexdigest()
+    path.write_text(json.dumps(manifest, indent=2)+'\n')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--release-dir', type=Path)
+    args = parser.parse_args()
+    if args.release_dir:
+        finalize(args.output, args.release_dir)
+    else:
+        fam = (Path(__file__).resolve().parents[1]/'application.fam').read_text()
+        version = re.search(r'fap_version=\((\d+), (\d+), (\d+)\)', fam)
+        if not version:
+            raise SystemExit('application.fam has no release version')
+        manifest = resolve('v'+'.'.join(version.groups()))
+        args.output.write_text(json.dumps(manifest, indent=2)+'\n')
+        if os.environ.get('GITHUB_OUTPUT'):
+            with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                output.write('matrix='+json.dumps({'include': manifest['targets']}, separators=(',', ':'))+'\n')
+        print('\n'.join(f"{row['family']} {row['version']} / API {row['api_major']}.{row['api_minor']}"
+                        for row in manifest['targets']))

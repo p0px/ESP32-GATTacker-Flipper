@@ -22,7 +22,19 @@ void app_export_abort(App *app) {
   app->capture_buffered = false;
   app->capture_complete = false;
   app->capture_path[0] = 0;
+  app->exit_after_capture = app->exit_after_stop = false;
   app_notice(app, "SD copy interrupted; partial file removed.");
+}
+
+static void begin_failed(App *app, uint32_t id, const char *message) {
+  /* No file was created. Keep the last saved file intact, including its path. */
+  if (app->capture_buffered && id == app->capture_token) {
+    app->recording = app->capture_stopping = app->capture_buffered = false;
+    app->capture_ready = app->capture_complete = false;
+    app->capture_command = 0;
+  }
+  app->exit_after_capture = app->exit_after_stop = false;
+  app_notice(app, message);
 }
 
 static void begin(App *app, uint32_t id, uint32_t size, uint32_t packets,
@@ -32,19 +44,30 @@ static void begin(App *app, uint32_t id, uint32_t size, uint32_t packets,
     acknowledge(app, 0);
     return;
   }
-  if (app->capture_buffered && id == app->capture_token) {
-    app->recording = false;
-    app->capture_stopping = false;
+  bool own_capture = app->capture_buffered && id == app->capture_token;
+  if (app->capture_exporting || (app->recording && !own_capture)) return;
+  if (!size || size > 4 * 1024 * 1024) {
+    begin_failed(app, id, "Invalid capture size. SD copy could not start.");
+    return;
   }
-  if (app->capture_exporting || app->recording || !size || size > 4 * 1024 * 1024 ||
-      storage_sd_status(app->storage) != FSE_OK) return;
+  if (storage_sd_status(app->storage) != FSE_OK) {
+    begin_failed(app, id, "SD card unavailable. Check the RAM capture in the web UI.");
+    return;
+  }
   storage_simply_mkdir(app->storage, CAPTURE_DIR);
+  char path[sizeof(app->capture_path)];
   unsigned index = 0;
-  do {
-    snprintf(app->capture_path, sizeof(app->capture_path), CAPTURE_DIR "/capture-%04u.pcapng",
-             index++);
-  } while (storage_file_exists(app->storage, app->capture_path) && index < 10000);
-  if (!storage_file_open(app->capture, app->capture_path, FSAM_WRITE, FSOM_CREATE_NEW)) return;
+  for (; index < 10000; index++) {
+    snprintf(path, sizeof(path), CAPTURE_DIR "/capture-%04u.pcapng", index);
+    if (!storage_file_exists(app->storage, path)) break;
+  }
+  if (index == 10000 || !storage_file_open(app->capture, path, FSAM_WRITE, FSOM_CREATE_NEW)) {
+    begin_failed(app, id, "Cannot create a new SD file. Check the RAM capture in the web UI.");
+    return;
+  }
+  strcpy(app->capture_path, path);
+  app->recording = app->capture_stopping = false;
+  app->capture_command = 0;
   app->capture_token = id;
   app->capture_export_size = size;
   app->capture_export_hash = 2166136261U;
@@ -87,7 +110,7 @@ static void end(App *app, uint32_t id, uint32_t size, uint32_t hash) {
       acknowledge(app, size + 1);
     return;
   }
-  if (id != app->capture_token || size != app->capture_bytes ||
+  if (id != app->capture_token || size != app->capture_export_size || size != app->capture_bytes ||
       hash != app->capture_export_hash) {
     app_export_abort(app);
     return;
