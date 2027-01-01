@@ -34,21 +34,24 @@ void ui_header(Canvas *c, const App *app, const char *title) {
 
 void ui_footer(Canvas *c, const char *back, const char *action,
                unsigned index, unsigned count) {
+  canvas_set_color(c,ColorWhite);
+  canvas_draw_box(c,0,55,128,9);
   canvas_set_color(c, ColorBlack);
   canvas_set_font(c, FontSecondary);
+  char position[24]="";
+  if (count) snprintf(position,sizeof(position),"%u/%u",index+1,count);
+  unsigned right=127-canvas_string_width(c,position);
   canvas_draw_line(c, 0, 55, 127, 55);
   canvas_draw_line(c, 1, 60, 6, 60);
   canvas_draw_line(c, 1, 60, 3, 58);
   canvas_draw_line(c, 1, 60, 3, 62);
-  canvas_draw_str(c, 9, 63, back);
+  ui_fit(c,9,63,35,back);
   if (action && *action) {
-    canvas_draw_rframe(c, 53, 58, 7, 6, 1);
-    canvas_draw_dot(c, 56, 60);
-    canvas_draw_str(c, 63, 63, action);
+    canvas_draw_rframe(c,48,58,7,6,1);
+    canvas_draw_dot(c,51,60);
+    ui_fit(c,58,63,right>61?right-61:0,action);
   }
   if (count) {
-    char position[16];
-    snprintf(position, sizeof(position), "%u/%u", index + 1, count);
     canvas_draw_str_aligned(c, 127, 63, AlignRight, AlignBottom, position);
   }
 }

@@ -22,7 +22,7 @@ const char *ui_wifi_action(const App *app);
 void ui_devices(Canvas *canvas, const App *app);
 void ui_target(Canvas *canvas, const App *app);
 void ui_target_info(Canvas *canvas, const App *app);
-void ui_session_progress(Canvas *canvas, const App *app);
+void ui_session_progress(Canvas *canvas, App *app);
 void ui_session(Canvas *canvas, const App *app);
 void ui_traffic(Canvas *canvas, const App *app);
 void ui_event(Canvas *canvas, App *app);
@@ -35,5 +35,5 @@ const char *ui_operation(char operation);
 const char *ui_direction(const char *direction);
 void ui_uuid_short(const char *uuid, char *out, size_t size);
 
-void ui_wifi(Canvas *canvas, const App *app);
+void ui_wifi(Canvas *canvas, App *app);
 void ui_pair(Canvas *canvas, const App *app);

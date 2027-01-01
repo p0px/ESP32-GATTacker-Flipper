@@ -2,9 +2,9 @@
 #include <stdio.h>
 
 static const char *const HOME[] = {
-    "Scan devices", "Active session", "Hooks and rules", "Saved captures", "Settings", "About",
+    "Scan devices", "Remote", "Active session", "Hooks and rules", "Saved captures", "Settings", "About",
 };
-static const UiIcon HOME_ICONS[] = {UiRadar, UiLink, UiRules, UiFile, UiPlug, UiInfo};
+static const UiIcon HOME_ICONS[] = {UiRadar, UiTarget, UiLink, UiRules, UiFile, UiPlug, UiInfo};
 static const char *const SESSION[] = {
     "Connection map", "Traffic preview", "GATT services", "Hooks and rules", "Record PCAP",
     "Stop session",
@@ -13,6 +13,9 @@ static const UiIcon SESSION_ICONS[] = {UiLink, UiPacket, UiStack, UiRules, UiRec
 
 static void row_label(const App *app, unsigned i, char *out, size_t size) {
   switch (app->screen) {
+  case ScreenCaptureActions:
+    snprintf(out,size,"%s",i==1?"Rename":i==0 && app->capture_pcap?"Use as remote":"Preview / details");
+    break;
   case ScreenHome: {
     HomeItem item = app_home_item(app, i);
     snprintf(out, size, "%s", item == HomeSession && !app_session_active(app)
@@ -48,6 +51,7 @@ static void row_label(const App *app, unsigned i, char *out, size_t size) {
 
 static UiIcon row_icon(const App *app, unsigned i) {
   if (app->screen == ScreenHome) return HOME_ICONS[app_home_item(app, i)];
+  if (app->screen == ScreenCaptureActions) return i==0 && app->capture_pcap?UiTarget:UiFile;
   if (app->screen == ScreenSession)
     return i == 4 && !app_session_active(app) ? UiTarget : SESSION_ICONS[i];
   if (app->screen == ScreenExit) return i == 0 ? UiLink : i == 1 ? UiStop : UiBack;

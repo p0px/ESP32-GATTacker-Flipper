@@ -9,7 +9,7 @@
 #include <storage/storage.h>
 
 #define DEVICE_COUNT 50
-#define EVENT_COUNT 24
+#define EVENT_COUNT 8
 #define SERVICE_COUNT 64
 #define CAPTURE_DIR "/ext/apps_data/gattacker"
 
@@ -34,9 +34,11 @@ typedef enum {
   ScreenWifi, ScreenWifiStatus, ScreenWifiKey, ScreenWifiNetworks,
   ScreenUart, ScreenMcp, ScreenMcpInfo, ScreenWifiReview, ScreenWifiAp, ScreenWifiDiscard,
   ScreenPair,
+  ScreenRemote, ScreenReplayDevices, ScreenReplayDetails, ScreenReplayLibrary, ScreenReplayConnections,
+  ScreenCaptureActions,
 } Screen;
 typedef enum {
-  HomeScan, HomeSession, HomeHooks, HomeCaptures, HomeSettings, HomeAbout,
+  HomeScan, HomeRemote, HomeSession, HomeHooks, HomeCaptures, HomeSettings, HomeAbout,
 } HomeItem;
 typedef enum {
   SessionNone, SessionPreparingCapture, SessionStarting, SessionStopping, SessionSaving,
@@ -47,6 +49,7 @@ typedef struct {
   char mac[18];
   int rssi;
 } Device;
+typedef struct { char mac[18]; uint32_t frame; } ReplayConnection;
 typedef struct {
   char ssid[33];
   int rssi;
@@ -73,6 +76,7 @@ typedef struct {
   FuriMutex *mutex;
   FuriMessageQueue *input;
   FuriStreamBuffer *rx;
+  bool rx_small;
   FuriHalSerialHandle *serial;
   Expansion *expansion;
   Storage *storage;
@@ -98,7 +102,7 @@ typedef struct {
   char wifi_ap[33], wifi_station[33], wifi_ap_password[64], wifi_station_password[64];
   char wifi_state[32], wifi_ip[16], wifi_key[33];
   uint32_t wifi_reason;
-  char wifi_error[48];
+  char wifi_error[128];
   WifiNetwork wifi_networks[16];
   unsigned wifi_network_count;
   uint16_t wifi_network_mask;
@@ -106,6 +110,7 @@ typedef struct {
   char wifi_scan_error[48];
   Screen wifi_save_return, wifi_discard_from;
   Screen pair_return;
+  unsigned pair_page, pair_page_count, pair_selected;
   uint32_t pair_id, pair_at;
   char pair_ip[16];
   unsigned wifi_discard_row;
@@ -114,7 +119,27 @@ typedef struct {
   unsigned page;
   unsigned page_count;
   bool notice;
+  unsigned notice_page, notice_pages;
   bool browse_requested;
+  bool capture_rename_requested;
+  bool replay_browse, replay_capable, replay_busy, replay_connected;
+  bool replay_uncertain, replay_cancel_pending;
+  bool replay_other;
+  bool replay_list_requested;
+  unsigned replay_action_count, replay_load, replay_library_row;
+  char replay_action_names[16][64], replay_action_paths[16][128];
+  unsigned replay_stage, replay_offset, replay_size, replay_step, replay_total, replay_target_row;
+  uint16_t replay_command;
+  uint32_t replay_at, replay_poll, replay_boot;
+  bool replay_loaded;
+  bool replay_capture, replay_capture_capable, replay_prepared, replay_preparing, replay_open_path;
+  unsigned replay_connection_count, replay_connection;
+  uint64_t replay_connection_mask;
+  ReplayConnection *replay_connections;
+  File *replay_upload;
+  char replay_path[128], replay_name[64], replay_id[49], replay_token[49];
+  char replay_state[20], replay_error[128];
+  Device replay_target;
   bool running;
   bool online;
   bool paused;
@@ -160,6 +185,9 @@ typedef struct {
   unsigned port;
   unsigned baud_index;
   uint16_t next_id;
+  uint16_t hello_id;
+  bool hello_ready;
+  uint32_t hello_at;
   uint16_t pending_id;
   uint16_t scan_id;
   uint16_t results_id;
@@ -185,15 +213,15 @@ typedef struct {
   bool target_connected;
   bool phone_connected;
   bool browser_hooks;
-  char message[80];
+  char message[256];
   char active_mac[18];
   char capture_path[128];
-  char capture_text[8192];
+  char *capture_text;
   /* GUI callbacks have a small firmware-owned stack; keep capture parsing storage here. */
   char capture_line[WIRE_MAX];
   Device selected_device;
   Device devices[DEVICE_COUNT];
-  TrafficEvent events[EVENT_COUNT];
+  TrafficEvent *events;
   TrafficEvent inspected_event;
   Service services[SERVICE_COUNT];
 } App;
@@ -214,7 +242,11 @@ void app_session_receive(App *app, WireKind kind, uint16_t id, char **fields, si
 void app_session_refresh(App *app);
 bool app_serial_open(App *app);
 void app_serial_close(App *app);
+void app_serial_pause_browser(App *app);
+void app_serial_resume_browser(App *app);
+void app_serial_capture_buffer(App *app);
 void app_capture_toggle(App *app);
+void app_capture_rename(App *app);
 void app_capture_report(App *app);
 void app_capture_remote(App *app, WireKind kind, char **fields, size_t count);
 void app_export_receive(App *app, WireKind kind, char **fields, size_t count);
@@ -223,6 +255,18 @@ void app_capture_receive(App *app, WireKind kind, uint16_t id, char **fields, si
 void app_capture_refresh(App *app);
 void app_capture_finish(App *app, bool complete);
 void app_capture_browse(App *app);
+void app_replay_browse(App *app);
+void app_replay_list(App *app);
+void app_replay_targets(App *app);
+void app_replay_refresh(App *app);
+void app_replay_close_upload(App *app);
+void app_replay_clear_connections(App *app);
+void app_replay_select_file(App *app, const char *path, const char *name, unsigned size, bool capture);
+void app_replay_import(App *app);
+void app_replay_receive(App *app, WireKind kind, uint16_t id, char **fields, size_t count);
+bool app_replay_input(App *app, const InputEvent *event);
+bool app_replay_can_disconnect(const App *app);
+void app_replay_draw(Canvas *canvas, App *app);
 void app_settings_load(App *app);
 void app_settings_save(App *app);
 unsigned app_rows(const App *app);
@@ -234,6 +278,7 @@ void app_home_select(App *app, HomeItem item);
 void app_open(App *app, Screen screen);
 const char *app_state_name(unsigned state);
 void app_notice(App *app, const char *message);
+void app_request_exit(App *app);
 
 void app_wifi_receive(App *app, char **fields, size_t count);
 void app_wifi_activate(App *app);

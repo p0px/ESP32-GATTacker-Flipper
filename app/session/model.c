@@ -59,6 +59,10 @@ void app_receive(void *context, WireKind kind, uint16_t id, const char *text) {
       ? app_home_item(app, app->selected) : HomeScan;
   app->online = true;
   app->last_rx = furi_get_tick();
+  if (kind == WireReply && app->hello_id && id == app->hello_id) {
+    app->hello_ready = !strncmp(text, "ok\t", 3);
+    app->hello_id = 0;
+  }
   if (kind == WireReply && app->scan_id && id == app->scan_id)
     app->scan_id = 0;
   if (kind == WireReply && app->services_id && id == app->services_id)
@@ -69,14 +73,15 @@ void app_receive(void *context, WireKind kind, uint16_t id, const char *text) {
     // Sort only after the indexed stream ends; sorting earlier corrupts later indices.
     if (app->results_loaded)
       sort_devices(app);
+    if ((app->screen==ScreenDevices || app->screen==ScreenReplayDevices) && app->selected>=app->device_count)
+      app->selected=0;
   }
   if (kind == WireReply && id == app->pending_id) {
     app->pending_id = 0;
     if (!strncmp(text, "error\t", 6)) {
       const char *message = strchr(text, '\t');
-      snprintf(app->message, sizeof(app->message), "%s", message ? message + 1 : text);
+      app_notice(app,message ? message + 1 : text);
       app->scan_active = false;
-      app->notice = true;
     }
   }
   if (kind == WireReply) app_wifi_reply(app, id, text);
@@ -88,6 +93,7 @@ void app_receive(void *context, WireKind kind, uint16_t id, const char *text) {
     return;
   app_wifi_receive(app, f, count);
   app_pair_receive(app, kind, f, count);
+  app_replay_receive(app, kind, id, f, count);
   app_capture_receive(app, kind, id, f, count);
   app_export_receive(app, kind, f, count);
   app_capture_remote(app, kind, f, count);
@@ -110,7 +116,7 @@ void app_receive(void *context, WireKind kind, uint16_t id, const char *text) {
       app->device_count = 0;
       app->results_loaded = false;
       app->scan_active = true;
-      if (app->screen == ScreenDevices)
+      if (app->screen == ScreenDevices || app->screen == ScreenReplayDevices)
         app->selected = 0;
     }
     if (!app->scan_id && app->state == 0 && app->scan_active) {

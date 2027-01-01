@@ -1,5 +1,6 @@
 #include "../app.h"
 #include <stdio.h>
+#include <stdlib.h>
 
 const char *app_state_name(unsigned state) {
   static const char *const names[] = {"Idle",     "Scanning",   "Scan complete",
@@ -9,6 +10,11 @@ const char *app_state_name(unsigned state) {
 }
 
 void app_open(App *app, Screen screen) {
+  /* A pairing prompt may temporarily cover the capture preview. */
+  if (app->capture_text && screen!=ScreenCapture && screen!=ScreenCaptureActions &&
+      screen!=ScreenPair) {
+    free(app->capture_text); app->capture_text=NULL;
+  }
   app->screen = screen;
   app->exit_after_stop = false;
   app->selected = 0;
@@ -18,6 +24,7 @@ void app_open(App *app, Screen screen) {
 
 void app_notice(App *app, const char *message) {
   snprintf(app->message, sizeof(app->message), "%s", message);
+  app->notice_page=0; app->notice_pages=1;
   app->notice = true;
 }
 
@@ -47,7 +54,8 @@ void app_home_select(App *app, HomeItem item) {
 
 unsigned app_rows(const App *app) {
   switch (app->screen) {
-  case ScreenHome: return app_has_session(app) ? 6 : 5;
+  case ScreenHome: return app_has_session(app) ? 7 : 6;
+  case ScreenCaptureActions: return app->capture_pcap?3:2;
   case ScreenDevices: return app->device_count;
   case ScreenTarget: return 4;
   case ScreenSession: return app_session_active(app) ? 6 : 5;

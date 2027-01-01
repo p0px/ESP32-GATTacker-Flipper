@@ -7,6 +7,13 @@ static void open_hooks(App *app) {
   app_open(app, ScreenHooks);
 }
 
+static void leave_recording(App *app) {
+  app->exit_after_capture = false;
+  app_open(app, app->recording_return);
+  if (app->screen == ScreenTarget) app->selected = 1;
+  else if (app->screen == ScreenSession) app->selected = 4;
+}
+
 static void previous_setup(App *app) {
   app->target_return = ScreenSession;
   if (strcmp(app->selected_device.mac, app->session_mac)) {
@@ -28,11 +35,32 @@ static void start_scan(App *app) {
 
 static void activate(App *app) {
   switch (app->screen) {
+  case ScreenCaptureActions:
+    if (app->selected == 1) {
+      app->capture_rename_requested = true;
+      break;
+    }
+    if (app->selected || !app->capture_pcap) {
+      app_open(app, ScreenCapture);
+      break;
+    }
+    /* fall through */
+  case ScreenCapture:
+    if (app->capture_pcap) {
+      app->replay_load = 0;
+      app->replay_open_path = true;
+      app->replay_browse = true;
+    }
+    break;
   case ScreenPair:
     app_pair_reply(app, true);
     break;
   case ScreenHome:
     switch (app_home_item(app, app->selected)) {
+    case HomeRemote:
+      app_open(app, ScreenRemote);
+      if (!app->replay_loaded && !app->replay_error[0]) app->replay_list_requested = true;
+      break;
     case HomeScan:
       start_scan(app);
       break;
@@ -54,13 +82,12 @@ static void activate(App *app) {
     }
     break;
   case ScreenDevices:
-    if (app->scan_id || app->results_id || app->state == 1) break;
+    if (!app->online || app->scan_id || app->results_id || app->state == 1) break;
     if (app->device_count) {
       app->selected_device = app->devices[app->selected];
       app->target_return = ScreenDevices;
       app_open(app, ScreenTarget);
-    } else if (app->online && app->state != 1 && !app->scan_id && !app->results_id)
-      start_scan(app);
+    } else start_scan(app);
     break;
   case ScreenTarget:
     if (!app->selected) {
@@ -140,8 +167,8 @@ static void activate(App *app) {
     if (app->screen != ScreenUart) app_command(app, "wifi_get");
     break;
   case ScreenUart:
-    if (app->recording && app->selected < 3) {
-      app_notice(app, "Save the recording before changing UART settings.");
+    if ((app->recording || app->capture_exporting) && app->selected < 3) {
+      app_notice(app, "Wait for the recording to finish saving before changing UART settings.");
       break;
     }
     if (!app->selected)
@@ -164,10 +191,7 @@ static void activate(App *app) {
   case ScreenRecording:
     if (app->capture_exporting) app_notice(app, "Copying RAM capture to SD. Please wait.");
     else if (app->recording) app_capture_toggle(app);
-    else {
-      app_open(app, app->recording_return);
-      app->selected = app->screen == ScreenTarget ? 1 : 4;
-    }
+    else leave_recording(app);
     break;
   case ScreenTargetInfo:
     app_open(app, ScreenTarget);
@@ -186,7 +210,7 @@ static void activate(App *app) {
     break;
   case ScreenExit:
     if (!app->selected)
-      app->running = false;
+      app_request_exit(app);
     else if (app->selected == 1)
       app_session_stop(app, true);
     else
@@ -204,10 +228,16 @@ void app_handle(App *app, const InputEvent *event) {
       (event->key == InputKeyOk || event->key == InputKeyBack))
     return;
   if (app->notice) {
-    if (event->key == InputKeyOk || event->key == InputKeyBack)
-      app->notice = false;
+    if (event->key==InputKeyBack) app->notice=false;
+    else if (event->key==InputKeyOk) {
+      if (app->notice_page+1<app->notice_pages) app->notice_page++;
+      else app->notice=false;
+    } else if ((event->key==InputKeyDown || event->key==InputKeyRight) &&
+               app->notice_page+1<app->notice_pages) app->notice_page++;
+    else if ((event->key==InputKeyUp || event->key==InputKeyLeft) && app->notice_page) app->notice_page--;
     return;
   }
+  if (app_replay_input(app, event)) return;
   if (event->key == InputKeyBack) {
     if (app->screen == ScreenPair) {
       app_pair_reply(app, false);
@@ -219,6 +249,9 @@ void app_handle(App *app, const InputEvent *event) {
       app_open(app, ScreenSettings);
       app->selected = 2;
     } else if (app->screen == ScreenCapture) {
+      app_open(app,ScreenCaptureActions);
+      app->selected=app->capture_pcap?2:0;
+    } else if (app->screen == ScreenCaptureActions) {
       app_home_select(app, HomeCaptures);
       app->browse_requested = true;
     } else if (app->screen == ScreenDiagnostics) {
@@ -234,8 +267,7 @@ void app_handle(App *app, const InputEvent *event) {
         app->selected = app->screen == ScreenSession ? 3 : 2;
       }
     } else if (app->screen == ScreenRecording) {
-      app_open(app, app->recording_return);
-      app->selected = app->screen == ScreenTarget ? 1 : 4;
+      leave_recording(app);
     } else if (app->screen == ScreenSessionProgress) {
       app_open(app, ScreenSession);
       app->selected = app_rows(app) - 1;
@@ -285,7 +317,8 @@ void app_handle(App *app, const InputEvent *event) {
   int delta = event->key == InputKeyUp || event->key == InputKeyLeft ? -1 : 1;
   if (app->screen == ScreenEvent || app->screen == ScreenCapture ||
       app->screen == ScreenService || app->screen == ScreenDiagnostics ||
-      app->screen == ScreenTargetInfo) {
+      app->screen == ScreenTargetInfo || app->screen==ScreenWifiStatus ||
+      app->screen==ScreenMcpInfo || app->screen==ScreenSessionProgress) {
     if (delta > 0 && app->page + 1 < app->page_count)
       app->page++;
     else if (delta < 0 && app->page)

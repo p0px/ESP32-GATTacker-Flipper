@@ -47,7 +47,17 @@ static void networks(Canvas *c, const App *app) {
   ui_footer(c, "Back", action, app->selected, count);
 }
 
-void ui_wifi(Canvas *c, const App *app) {
+static void status_text(Canvas *c, App *app, const char *text) {
+  app->page_count = ui_text(c, text, app->page);
+  /* A fresh status can be shorter than the previous error. */
+  if (app->page >= app->page_count) {
+    app->page = app->page_count - 1;
+    ui_text(c, text, app->page);
+  }
+  ui_footer(c, "Back", "", app->page, app->page_count > 1 ? app->page_count : 0);
+}
+
+void ui_wifi(Canvas *c, App *app) {
   if (app->screen == ScreenWifiNetworks) {
     networks(c, app);
     return;
@@ -69,23 +79,26 @@ void ui_wifi(Canvas *c, const App *app) {
     snprintf(text, sizeof(text), "MCP %s\nhttp://%s/mcp\nAuth: bearer key",
              app->wifi_mcp ? "enabled" : "disabled",
              app->wifi_ip[0] ? app->wifi_ip : "1.3.3.7");
-    ui_text(c, text, 0);
-    ui_footer(c, "Back", "", 0, 0);
+    status_text(c, app, text);
     return;
   }
   if (app->screen == ScreenWifiStatus) {
-    char text[192], detail[64] = "Web UI: use either IP";
-    if (app->wifi_reason)
-      snprintf(detail, sizeof(detail), "Retrying; reason %lu", (unsigned long)app->wifi_reason);
-    else if (app->wifi_error[0])
+    char text[256], detail[128] = "Web UI: use either IP";
+    if (app->wifi_error[0])
       snprintf(detail, sizeof(detail), "%s", app->wifi_error);
+    if (app->wifi_reason) {
+      char reason[32];
+      snprintf(reason, sizeof(reason), "%sReason %lu", app->wifi_error[0] ? "\n" : "",
+               (unsigned long)app->wifi_reason);
+      size_t used = app->wifi_error[0] ? strlen(detail) : 0;
+      if (used + strlen(reason) < sizeof(detail)) strcpy(detail + used, reason);
+    }
     snprintf(text, sizeof(text), "%s\nAP: %s\nLAN: %s\n%s",
              app->wifi_command ? "Applying settings..." :
              app->online ? connection_label(app->wifi_state) : "Board offline",
              app->wifi_ap_active ? "1.3.3.7" : "off",
              app->wifi_ip[0] && app->online ? app->wifi_ip : "not connected", detail);
-    ui_text(c, text, 0);
-    ui_footer(c, "Back", "", 0, 0);
+    status_text(c, app, text);
     return;
   }
   if (!app->wifi_loaded) {

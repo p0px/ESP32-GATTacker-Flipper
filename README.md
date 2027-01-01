@@ -33,23 +33,15 @@ The remaining C code is grouped by purpose:
 
 ## Build and install
 
-Download the app for the firmware installed on your Flipper:
-
-| Flipper firmware | App download |
-| --- | --- |
-| Official 1.4.3 (API 87) | [Official API 87](https://github.com/p0px/ESP32-GATTacker-Flipper/releases/latest/download/ESP32-GATTacker-official-api87.fap) |
-| Official 1.5.1 (API 88) | [Official API 88](https://github.com/p0px/ESP32-GATTacker-Flipper/releases/latest/download/ESP32-GATTacker-official-api88.fap) |
-| Unleashed 089 (API 87) | [Unleashed API 87](https://github.com/p0px/ESP32-GATTacker-Flipper/releases/latest/download/ESP32-GATTacker-unleashed-api87.fap) |
-| Unleashed 090 (API 88) | [Unleashed 090](https://github.com/p0px/ESP32-GATTacker-Flipper/releases/latest/download/ESP32-GATTacker-unleashed-api88.fap) |
-| Unleashed 094 (API 88) | [Unleashed 094](https://github.com/p0px/ESP32-GATTacker-Flipper/releases/latest/download/ESP32-GATTacker-unleashed-094-api88.fap) |
+Download a matching `.fap` from [GitHub Releases](https://github.com/p0px/ESP32-GATTacker-Flipper/releases).
+Each build supports the latest six stable Official releases and six stable
+Unleashed releases. The release's `supported-firmware.json` lists the exact
+firmware versions, SDK APIs, filenames and checksums. Drafts and prereleases are
+excluded. A matching API major alone does not guarantee compatibility.
 
 Copy the `.fap` to `apps/GPIO/` on the SD card and open **Apps → GPIO → ESP32-GATTacker**.
-The [browser installer](https://p0px.github.io/ESP32-GATTacker/) reads the connected Flipper's
-firmware family and release and selects the matching app automatically. These five files are
-built with pinned SDKs: Official 1.4.3 and 1.5.1, and Unleashed 089, 090, and 094. A matching
-API number alone does not guarantee launch: the 090 build rebooted an Unleashed 094e Flipper,
-while the 094 build launched. For another release, build against its matching SDK or update the
-Flipper firmware to a listed version.
+The [browser installer](https://p0px.github.io/ESP32-GATTacker/) reads the connected
+firmware family and version and selects the exact matching app automatically.
 
 Use the uFBT SDK that matches the firmware installed on your Flipper. From the repository root:
 
@@ -66,8 +58,9 @@ uv tool run --from ufbt==0.2.6 ufbt update \
 uv tool run --from ufbt==0.2.6 ufbt
 ```
 
-Both commands produce `dist/gattacker.fap`. GitHub Actions builds all five pinned variants on
-pushes and pull requests. A `v*` tag publishes the five binaries in a GitHub Release.
+Both commands produce `dist/gattacker.fap`. GitHub Actions resolves and builds the
+twelve supported SDK targets on every push and pull request. A `v*` tag publishes
+the twelve binaries and their supported-firmware manifest in a GitHub Release.
 
 The app requires ESP32 firmware with the Flipper UART bridge. Download it from the
 [main firmware repository](https://github.com/p0px/ESP32-GATTacker).

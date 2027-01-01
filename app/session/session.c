@@ -6,6 +6,18 @@ static bool stopping(const App *app) {
   return app->session_operation == SessionStopping || app->session_operation == SessionSaving;
 }
 
+void app_request_exit(App *app) {
+  if (!app->recording && !app->capture_exporting) {
+    app->running=false;
+    return;
+  }
+  app->exit_after_capture=true;
+  if (app->recording && !app->capture_stopping) app_capture_toggle(app);
+  if (!app->recording && !app->capture_exporting && app->notice) app->exit_after_capture=false;
+  app->recording_return=ScreenHome;
+  app_open(app,ScreenRecording);
+}
+
 static void failed(App *app, const char *message) {
   app->session_operation = stopping(app) ? SessionStopFailed : SessionStartFailed;
   snprintf(app->session_error, sizeof(app->session_error), "%s", message);
@@ -64,7 +76,7 @@ void app_session_stop(App *app, bool exit_when_stopped) {
   app->session_retry_at = 0;
   app->session_command = 0;
   app->session_accepted = false;
-  app->session_had_capture = app->recording;
+  app->session_had_capture = app->recording || app->capture_exporting;
   app->session_error[0] = 0;
   app_session_refresh(app);
 }
@@ -92,8 +104,13 @@ static void finish_stop(App *app) {
   app->target_connected = app->phone_connected = false;
   app->active_mac[0] = 0;
   if (app->exit_after_stop) {
-    if (app->capture_exporting) app->exit_after_capture = true;
-    else app->running = false;
+    app->exit_after_stop = false;
+    if (app->session_had_capture && !app->capture_complete) {
+      app->exit_after_capture = false;
+      if (!app->notice) app_notice(app, "Session stopped. Capture save was not confirmed.");
+    } else {
+      app->running = false;
+    }
   }
 }
 
@@ -109,7 +126,7 @@ void app_session_refresh(App *app) {
   }
   if (operation < SessionPreparingCapture || operation > SessionSaving) return;
   if (operation == SessionSaving) {
-    if (!app->recording) {
+    if (!app->recording && !app->capture_exporting) {
       if (app->online && app->state != 0)
         failed(app, "Board active again after stopping. Check the other controller.");
       else
@@ -142,10 +159,10 @@ void app_session_refresh(App *app) {
     }
   } else if (operation == SessionStopping) {
     if (app->state == 0 && app->session_command && app->session_accepted) {
-      if (app->recording) {
+      if (app->recording || app->capture_exporting) {
         // Save after confirmed teardown so the final disconnect packets are included.
         app->session_operation = SessionSaving;
-        app_capture_toggle(app);
+        if (app->recording && !app->capture_stopping) app_capture_toggle(app);
       } else {
         finish_stop(app);
       }
