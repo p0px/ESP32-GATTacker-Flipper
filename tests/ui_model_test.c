@@ -494,6 +494,7 @@ static void test_replay_flow(void) {
   assert(app.replay_upload && app.replay_stage==1);
   press(&app,InputKeyBack);
   assert(!app.replay_upload && !app.replay_busy && strstr(app.replay_error,"Cancelled"));
+  assert(strstr(sent,"replay_upload_abort"));
   char name[64];
   const char *json="{\"name\":\"Warm \\u00e9\",\"steps\":[{\"name\":\"nested\"}]}";
   assert(replay_file_name(json,strlen(json),name) && !strcmp(name,"Warm \xc3\xa9"));
@@ -558,6 +559,14 @@ static void test_capture_remote_flow(void) {
   app.replay_busy=false; app.replay_preparing=false;
   app_replay_import(&app); press(&app,InputKeyBack);
   assert(!app.replay_upload && !app.replay_busy && strstr(sent,"replay_upload_abort"));
+  app_replay_import(&app);
+  char abort[80]; snprintf(abort,sizeof(abort),"replay_upload_abort\t%s",app.replay_token);
+  app_receive(&app,WireReply,app.replay_command,"error\tCapture upload failed");
+  assert(!strcmp(sent,abort) && !app.replay_upload && !app.replay_busy && !app.replay_prepared);
+  app_replay_import(&app);
+  snprintf(abort,sizeof(abort),"replay_upload_abort\t%s",app.replay_token);
+  tick+=4001; app_replay_refresh(&app);
+  assert(!strcmp(sent,abort) && !app.replay_upload && !app.replay_busy);
   app.screen=ScreenCapture; app.capture_pcap=true; strcpy(app.capture_path,"/ext/another.pcapng");
   press(&app,InputKeyOk);
   assert(app.replay_browse && app.replay_open_path && !strcmp(app.replay_path,"/ext/capture.pcapng"));
@@ -575,6 +584,11 @@ static void test_expired_capture_reload_and_scan_reset(void) {
   app_receive(&app,WireReply,app.replay_command,"error\tReplay file expired; reload capture");
   assert(!app.replay_prepared && !app.replay_busy);
   press(&app,InputKeyOk);assert(strstr(sent,"replay_capture_begin"));
+  app.replay_stage=6; app.replay_preparing=true;
+  app.replay_command=77; app.screen=ScreenReplayConnections;
+  app_receive(&app,WireReply,77,"error\tInvalid replay command");
+  assert(!app.replay_prepared && !app.replay_busy && app.screen==ScreenRemote);
+  assert(strstr(app.replay_error,"Capture expired"));
   press(&app,InputKeyBack);
   app.replay_boot=42;app.results_loaded=true;app.device_count=3;
   app_receive(&app,WireEvent,0,"replay_status\t43\tidle\t\t\t\t0\t0\t0\t");

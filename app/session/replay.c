@@ -35,6 +35,12 @@ void app_replay_select_file(App *a, const char *path, const char *name, unsigned
   a->replay_busy=a->replay_other=a->replay_cancel_pending=a->replay_uncertain=false;
 }
 static void error(App *a, const char *message) {
+  if (a->online && a->replay_token[0] && (a->replay_preparing ||
+      (a->replay_stage>0 && a->replay_stage<4))) {
+    char command[80];
+    snprintf(command,sizeof(command),"replay_upload_abort\t%s",a->replay_token);
+    app_command(a,command);
+  }
   app_replay_close_upload(a);
   if (a->replay_preparing) a->replay_prepared=false;
   app_replay_clear_connections(a);
@@ -156,7 +162,7 @@ void app_replay_receive(App *a, WireKind kind, uint16_t id, char **f, size_t n) 
   if (kind==WireReply && a->replay_command && id==a->replay_command) {
     a->replay_command=0;
     if (strcmp(f[0],"ok")) {
-      if (a->replay_capture && a->replay_stage==4 && n>1 &&
+      if (a->replay_capture && (a->replay_stage==4 || a->replay_stage==6) && n>1 &&
           (!strcmp(f[1],"Replay file expired; reload capture") || !strcmp(f[1],"Invalid replay command"))) {
         a->replay_prepared=false; error(a,"Capture expired; press Replay to reload");
       } else error(a,n>1?f[1]:"Board rejected the action");
@@ -241,8 +247,7 @@ bool app_replay_input(App *a, const InputEvent *e) {
       a->screen!=ScreenReplayLibrary && a->screen!=ScreenReplayConnections) return false;
   if (a->replay_preparing && a->replay_busy) {
     if (e->key==InputKeyBack) {
-      char command[80]; snprintf(command,sizeof(command),"replay_upload_abort\t%s",a->replay_token);
-      app_command(a,command); error(a,"Capture loading cancelled"); app_open(a,ScreenRemote);
+      error(a,"Capture loading cancelled"); app_open(a,ScreenRemote);
     }
     return true;
   }
