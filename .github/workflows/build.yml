@@ -19,6 +19,7 @@ jobs:
   targets:
     name: Select supported firmware
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
     steps:
@@ -40,6 +41,7 @@ jobs:
     name: Build ${{ matrix.id }}
     needs: targets
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
@@ -50,12 +52,14 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.11"
-      - name: Build app
+      - name: Verify SDK and toolchain before extraction
         env:
-          SDK_URL: ${{ matrix.sdk_url }}
+          BUILD_ID: ${{ matrix.id }}
+        run: python3 scripts/prepare_sdk.py --target "$BUILD_ID" --directory "$RUNNER_TEMP/verified-sdk"
+      - name: Build app from verified inputs
         run: |
-          python -m pip install --require-hashes -r .github/requirements-build.txt
-          ufbt update --hw-target=f7 --url="$SDK_URL"
+          python -m pip install --only-binary=:all: --require-hashes -r .github/requirements-build.txt
+          ufbt update --hw-target=f7 --local="$VERIFIED_SDK"
           ufbt -s
       - name: Name binary
         env:
@@ -74,6 +78,7 @@ jobs:
   test:
     name: Host tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -96,17 +101,32 @@ jobs:
             -o /tmp/gattacker-core
           /tmp/gattacker-core
 
-  release:
-    name: Publish binaries
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+  ci:
+    name: CI
+    if: always()
     needs: [targets, build, test]
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write # Required to create the GitHub Release and upload binaries.
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every check and SDK build to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: python3 -c 'import json,os; assert all(job["result"] == "success" for job in json.loads(os.environ["RESULTS"]).values())'
+
+  package:
+    name: Prepare release artifacts
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Verify release commit is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: ESP32-GATTacker-*
@@ -116,16 +136,38 @@ jobs:
         with:
           name: supported-firmware
           path: release
-      - name: Publish release
+      - name: Finalize checksums without publishing credentials
+        run: python3 scripts/build_targets.py --output release/supported-firmware.json --release-dir release
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-bundle
+          path: release
+          if-no-files-found: error
+
+  release:
+    name: Publish binaries
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write # Approved publication only; no checkout or repository scripts.
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-bundle
+          path: release
+      - name: Publish immutable release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          python3 scripts/build_targets.py --output release/supported-firmware.json --release-dir release
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite it."
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" \
             release/*.fap release/supported-firmware.json \
-            --verify-tag --generate-notes --latest
+            --verify-tag --generate-notes --draft
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
